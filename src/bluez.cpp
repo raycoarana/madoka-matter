@@ -348,12 +348,29 @@ int BluezTransport::agent_cancel(sd_bus_message* message, void*, sd_bus_error*) 
 }
 
 void BluezTransport::pair(const std::string& address) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    selected_address_ = address;
+    try {
+      resolve_selected_device();
+      if (bool_property(device_path_, kDevice, "Paired")) {
+        return;
+      }
+    } catch (const std::exception&) {
+    }
+  }
+
+  const auto devices = scan(std::chrono::seconds(5));
+  const auto selected = std::find_if(devices.begin(), devices.end(), [&](const auto& device) {
+    return address_equal(device.address, address);
+  });
+  if (selected == devices.end()) {
+    throw std::runtime_error("selected Madoka was not found during pairing discovery");
+  }
+
   std::lock_guard<std::mutex> lock(mutex_);
   selected_address_ = address;
   resolve_selected_device();
-  if (bool_property(device_path_, kDevice, "Paired")) {
-    return;
-  }
   pairing_path_ = device_path_;
   static const sd_bus_vtable agent_vtable[] = {
       SD_BUS_VTABLE_START(0),

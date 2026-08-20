@@ -368,12 +368,13 @@ int main(int argc, char** argv) {
       return fail(2, "invalid_arguments", "pair requires ADDRESS [--yes]");
     }
     if (arguments.size() != 3) {
-      std::cout << "Pair with " << arguments[1] << "? Confirm the code on the Madoka too [y/N] ";
+      std::cout << "Authorize pairing with " << arguments[1] << "? [y/N] ";
       std::string confirmation;
       std::getline(std::cin, confirmation);
       if (confirmation != "y" && confirmation != "Y" && confirmation != "yes") {
         return fail(2, "cancelled", "pairing cancelled");
       }
+      std::cout << "Now confirm the pairing code on the Madoka display.\n";
     }
     method = "Pair";
     signature = "s";
@@ -419,6 +420,15 @@ int main(int argc, char** argv) {
   sd_bus_error error = SD_BUS_ERROR_NULL;
   sd_bus_message* reply = nullptr;
   int result = sd_bus_default_system(&bus);
+  if (result >= 0) {
+    uint64_t timeout_usec = 25ULL * 1000 * 1000;
+    if (returns_scan) {
+      timeout_usec = (static_cast<uint64_t>(unsigned_value) + 5) * 1000 * 1000;
+    } else if (method == "Pair") {
+      timeout_usec = 70ULL * 1000 * 1000;
+    }
+    result = sd_bus_set_method_call_timeout(bus, timeout_usec);
+  }
   if (result >= 0) {
     if (signature == "u") {
       result = sd_bus_call_method(bus, kBusName, kObjectPath, kInterface, method.c_str(), &error,
