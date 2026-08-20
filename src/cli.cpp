@@ -25,6 +25,20 @@ struct ScanResult {
   std::optional<int16_t> rssi;
 };
 
+int skip_current(sd_bus_message* message, char type, const char* contents) {
+  std::string signature;
+  if (type == 'a') {
+    signature = "a" + std::string(contents ? contents : "");
+  } else if (type == 'r') {
+    signature = "(" + std::string(contents ? contents : "") + ")";
+  } else if (type == 'e') {
+    signature = "{" + std::string(contents ? contents : "") + "}";
+  } else {
+    signature.assign(1, type);
+  }
+  return sd_bus_message_skip(message, signature.c_str());
+}
+
 std::string json_escape(const std::string& value) {
   std::ostringstream output;
   for (const unsigned char character : value) {
@@ -150,7 +164,7 @@ int read_status_value(sd_bus_message* message, const std::string& key, madoka::S
     status.last_updated = value == 0 ? std::nullopt : std::optional<uint64_t>(value);
     return result;
   }
-  return sd_bus_message_skip(message, contents);
+  return skip_current(message, type, contents);
 }
 
 int read_status(sd_bus_message* message, madoka::Status& status) {
@@ -199,7 +213,7 @@ int read_scan_value(sd_bus_message* message, const std::string& key, ScanResult&
     device.rssi = value;
     return result;
   }
-  return sd_bus_message_skip(message, contents);
+  return skip_current(message, type, contents);
 }
 
 int read_scan_results(sd_bus_message* message, std::vector<ScanResult>& devices) {

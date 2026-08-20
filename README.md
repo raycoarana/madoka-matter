@@ -1,6 +1,24 @@
 # madoka-bridge 0.1.0
 
-Lightweight C++17 system service and CLI for a Daikin Madoka BLE controller. This iteration establishes the protocol, state, D-Bus, CLI, and ARMv6 packaging foundations; the BLE command transport remains disabled until fixtures are validated against the target controller.
+Lightweight C++17 system service and CLI for a Daikin Madoka BLE controller. The daemon uses
+BlueZ directly through `libsystemd`'s sd-bus API, keeps the selected controller connected,
+polls its state, and exposes discovery, pairing, status, power, target temperature, and
+operation mode over the system bus.
+
+## Usage
+
+```text
+madokactl scan [--timeout SECONDS]
+madokactl pair ADDRESS [--yes]
+madokactl unpair
+madokactl status [--refresh]
+madokactl power on|off
+madokactl temperature CELSIUS
+madokactl mode fan|dry|auto|cool|heat|ventilation
+```
+
+Add the global `--json` option for stable machine-readable output. Pairing and all mutation
+commands require root privileges. Scanning and cached status are available to local users.
 
 ## Development
 
