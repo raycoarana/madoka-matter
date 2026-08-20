@@ -47,7 +47,8 @@ std::optional<std::vector<uint8_t>> Reassembler::push(const std::vector<uint8_t>
       reset();
       throw ProtocolError("invalid declared length");
     }
-    total_ = static_cast<uint8_t>((body[0] + kBleMtu - 1) / kBleMtu);
+    constexpr size_t chunk_payload = kBleMtu - 1;
+    total_ = static_cast<uint8_t>((body[0] + chunk_payload - 1) / chunk_payload);
   }
   auto [it, inserted] = chunks_.emplace(c[0], body);
   if (!inserted && it->second != body) {

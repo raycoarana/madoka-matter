@@ -77,6 +77,13 @@ int main() {
   assert(!r.push(chunks[2]));
   assert(!r.push(chunks[0]));
   assert(r.push(chunks[1]).value() == data);
+  std::vector<uint8_t> boundary_data(39, 0x5a);
+  boundary_data[0] = boundary_data.size();
+  chunks = madoka::fragment(boundary_data);
+  assert(chunks.size() == 3);
+  assert(!r.push(chunks[2]));
+  assert(!r.push(chunks[1]));
+  assert(r.push(chunks[0]).value() == boundary_data);
   for (double x : {-20.0, 0.0, 19.5, 42.2}) {
     assert(std::fabs(madoka::decode_gfloat(madoka::encode_gfloat(x)) - x) < .001);
   }

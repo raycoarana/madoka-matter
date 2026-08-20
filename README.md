@@ -44,6 +44,13 @@ Docker tooling image, avoiding host-specific formatter versions. The format
 check is part of the native/test build and fails when committed sources are not
 formatted.
 
+The native test suite includes protocol/controller unit tests and an end-to-end
+BlueZ integration test. The integration test starts an isolated D-Bus daemon and
+a fake `org.bluez` service; it covers filtered discovery, pairing-agent scope and
+cleanup, GATT connection, out-of-order fragmented notifications, serialized
+transactions, request timeout recovery, reconnection, and unpairing without
+requiring Bluetooth hardware.
+
 The implementation refers to the Madoka UUID/protocol research in [Daikin-Madoka-BRC1H-BLE-Reverse](https://github.com/blafois/Daikin-Madoka-BRC1H-BLE-Reverse) and the MIT-licensed [PyMadoka](https://github.com/mduran80/pymadoka). No source code from either project is included.
 
 Copyright 2026. Licensed under the MIT License; see `LICENSE`.

@@ -82,8 +82,8 @@ BluezTransport::BluezTransport(std::chrono::milliseconds request_timeout)
 }
 
 BluezTransport::~BluezTransport() {
+  stop_agent();
   disconnect();
-  sd_bus_slot_unref(agent_slot_);
   sd_bus_unref(bus_);
 }
 
@@ -363,34 +363,58 @@ void BluezTransport::pair(const std::string& address) {
       SD_BUS_METHOD("Cancel", "", "", agent_cancel, SD_BUS_VTABLE_UNPRIVILEGED),
       SD_BUS_METHOD("Release", "", "", agent_cancel, SD_BUS_VTABLE_UNPRIVILEGED),
       SD_BUS_VTABLE_END};
-  int result = sd_bus_add_object_vtable(bus_, &agent_slot_, kAgentPath, kAgent, agent_vtable, this);
+  int result = sd_bus_open_system(&agent_bus_);
+  if (result >= 0) {
+    result =
+        sd_bus_add_object_vtable(agent_bus_, &agent_slot_, kAgentPath, kAgent, agent_vtable, this);
+  }
   if (result < 0) {
-    throw std::runtime_error(std::string("register pairing object: ") + std::strerror(-result));
+    stop_agent();
+    throw std::runtime_error(std::string("open pairing agent bus: ") + std::strerror(-result));
   }
   Error error;
   Message reply;
-  result = sd_bus_call_method(bus_, kBluez, "/org/bluez", kAgentManager, "RegisterAgent",
+  result = sd_bus_call_method(agent_bus_, kBluez, "/org/bluez", kAgentManager, "RegisterAgent",
                               &error.value, &reply.value, "os", kAgentPath, "DisplayYesNo");
   if (result < 0) {
-    sd_bus_slot_unref(agent_slot_);
-    agent_slot_ = nullptr;
-    pairing_path_.clear();
+    stop_agent();
     throw bus_error("register BlueZ pairing agent", result, error.value);
   }
+  agent_running_ = true;
+  agent_thread_ = std::thread([this] {
+    while (agent_running_) {
+      int processed = 0;
+      while ((processed = sd_bus_process(agent_bus_, nullptr)) > 0) {
+      }
+      if (processed < 0) {
+        agent_running_ = false;
+        return;
+      }
+      sd_bus_wait(agent_bus_, 50000);
+    }
+  });
   try {
     call_no_args(device_path_, kDevice, "Pair", 60ULL * 1000 * 1000);
   } catch (...) {
-    sd_bus_call_method(bus_, kBluez, "/org/bluez", kAgentManager, "UnregisterAgent", nullptr,
-                       nullptr, "o", kAgentPath);
-    sd_bus_slot_unref(agent_slot_);
-    agent_slot_ = nullptr;
-    pairing_path_.clear();
+    stop_agent();
     throw;
   }
-  sd_bus_call_method(bus_, kBluez, "/org/bluez", kAgentManager, "UnregisterAgent", nullptr, nullptr,
-                     "o", kAgentPath);
+  stop_agent();
+}
+
+void BluezTransport::stop_agent() noexcept {
+  agent_running_ = false;
+  if (agent_thread_.joinable()) {
+    agent_thread_.join();
+  }
+  if (agent_bus_) {
+    sd_bus_call_method(agent_bus_, kBluez, "/org/bluez", kAgentManager, "UnregisterAgent", nullptr,
+                       nullptr, "o", kAgentPath);
+  }
   sd_bus_slot_unref(agent_slot_);
   agent_slot_ = nullptr;
+  sd_bus_unref(agent_bus_);
+  agent_bus_ = nullptr;
   pairing_path_.clear();
 }
 

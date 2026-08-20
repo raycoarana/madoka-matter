@@ -26,4 +26,12 @@ if(BUILD_TESTING)
   add_executable(protocol-tests tests/protocol_test.cpp)
   target_link_libraries(protocol-tests PRIVATE madoka-core)
   add_test(NAME protocol COMMAND protocol-tests)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(bluez-integration-tests src/bluez.cpp tests/bluez_integration_test.cpp)
+    target_link_libraries(bluez-integration-tests PRIVATE madoka-core PkgConfig::SYSTEMD)
+    add_test(NAME bluez-integration
+             COMMAND ${CMAKE_SOURCE_DIR}/tests/run_dbus_test.sh
+                     $<TARGET_FILE:bluez-integration-tests>)
+    set_tests_properties(bluez-integration PROPERTIES TIMEOUT 20)
+  endif()
 endif()
