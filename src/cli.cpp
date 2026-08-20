@@ -3,176 +3,463 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "madoka/protocol.hpp"
+#include "madoka/state.hpp"
 
-static bool json = false;
-static int fail(int code, const std::string& ec, const std::string& msg) {
-  if (json) {
-    std::cerr << "{\"ok\":false,\"error\":{\"code\":\"" << ec << "\",\"message\":\"" << msg
-              << "\"}}\n";
-  } else {
-    std::cerr << "madokactl: " << msg << "\n";
+namespace {
+constexpr const char* kBusName = "org.madoka.Bridge1";
+constexpr const char* kObjectPath = "/org/madoka/Bridge1";
+constexpr const char* kInterface = "org.madoka.Bridge1";
+bool json_output = false;
+
+struct ScanResult {
+  std::optional<std::string> address;
+  std::optional<std::string> name;
+  std::optional<int16_t> rssi;
+};
+
+std::string json_escape(const std::string& value) {
+  std::ostringstream output;
+  for (const unsigned char character : value) {
+    switch (character) {
+      case '"':
+        output << "\\\"";
+        break;
+      case '\\':
+        output << "\\\\";
+        break;
+      case '\n':
+        output << "\\n";
+        break;
+      case '\r':
+        output << "\\r";
+        break;
+      case '\t':
+        output << "\\t";
+        break;
+      default:
+        if (character < 0x20) {
+          output << "\\u" << std::hex << std::setw(4) << std::setfill('0')
+                 << static_cast<unsigned>(character) << std::dec;
+        } else {
+          output << character;
+        }
+    }
   }
-  return code;
+  return output.str();
 }
-static void usage() {
-  std::cout
-      << "Usage: madokactl [--json] scan [--timeout SECONDS]\n       madokactl [--json] pair "
-         "ADDRESS [--yes]\n       madokactl [--json] unpair\n       madokactl [--json] status "
-         "[--refresh]\n       madokactl [--json] power on|off\n       madokactl [--json] "
-         "temperature CELSIUS\n       madokactl [--json] mode fan|dry|auto|cool|heat|ventilation\n";
+
+int fail(int exit_code, const std::string& error_code, const std::string& message) {
+  if (json_output) {
+    std::cerr << "{\"ok\":false,\"error\":{\"code\":\"" << json_escape(error_code)
+              << "\",\"message\":\"" << json_escape(message) << "\"}}\n";
+  } else {
+    std::cerr << "madokactl: " << message << '\n';
+  }
+  return exit_code;
 }
-static int map_error(const sd_bus_error& e) {
-  std::string n = e.name ? e.name : "";
-  if (n.find("PermissionDenied") != std::string::npos) {
+
+void usage() {
+  std::cout << "Usage: madokactl [--json] scan [--timeout SECONDS]\n"
+               "       madokactl [--json] pair ADDRESS [--yes]\n"
+               "       madokactl [--json] unpair\n"
+               "       madokactl [--json] status [--refresh]\n"
+               "       madokactl [--json] power on|off\n"
+               "       madokactl [--json] temperature CELSIUS\n"
+               "       madokactl [--json] mode fan|dry|auto|cool|heat|ventilation\n";
+}
+
+int map_error(const sd_bus_error& error) {
+  const std::string name = error.name ? error.name : "";
+  if (name.find("PermissionDenied") != std::string::npos || name == SD_BUS_ERROR_ACCESS_DENIED) {
     return 6;
   }
-  if (n.find("NotPaired") != std::string::npos) {
+  if (name.find("NotPaired") != std::string::npos) {
     return 3;
   }
-  if (n.find("Unavailable") != std::string::npos || n.find("Timeout") != std::string::npos) {
+  if (name.find("Unavailable") != std::string::npos || name.find("Timeout") != std::string::npos ||
+      name == SD_BUS_ERROR_NO_REPLY || name == SD_BUS_ERROR_SERVICE_UNKNOWN) {
     return 4;
   }
   return 5;
 }
-int main(int argc, char** argv) {
-  std::vector<std::string> a(argv + 1, argv + argc);
-  for (auto it = a.begin(); it != a.end();) {
-    if (*it == "--json") {
-      json = true;
-      it = a.erase(it);
+
+int read_status_value(sd_bus_message* message, const std::string& key, madoka::Status& status) {
+  char type = 0;
+  const char* contents = nullptr;
+  int result = sd_bus_message_peek_type(message, &type, &contents);
+  if (result < 0) {
+    return result;
+  }
+  if (key == "paired" && type == 'b') {
+    int value = 0;
+    result = sd_bus_message_read(message, "b", &value);
+    status.paired = value != 0;
+    return result;
+  }
+  if ((key == "address" || key == "name" || key == "connection" || key == "power" ||
+       key == "operation_mode" || key == "last_error") &&
+      type == 's') {
+    const char* raw = nullptr;
+    result = sd_bus_message_read(message, "s", &raw);
+    if (result < 0) {
+      return result;
+    }
+    const std::string value = raw ? raw : "";
+    if (key == "address") {
+      status.address = value.empty() ? std::nullopt : std::optional<std::string>(value);
+    } else if (key == "name") {
+      status.name = value.empty() ? std::nullopt : std::optional<std::string>(value);
+    } else if (key == "connection") {
+      status.connection = value;
+    } else if (key == "power") {
+      status.power = value.empty() ? std::nullopt : std::optional<bool>(value == "on");
+    } else if (key == "operation_mode") {
+      status.mode = value.empty() ? std::nullopt : madoka::parse_mode(value.c_str());
     } else {
-      ++it;
+      status.last_error = value.empty() ? std::nullopt : std::optional<std::string>(value);
+    }
+    return result;
+  }
+  if ((key == "target_temperature_c" || key == "indoor_temperature_c" ||
+       key == "outdoor_temperature_c") &&
+      type == 'd') {
+    double value = 0;
+    result = sd_bus_message_read(message, "d", &value);
+    const std::optional<double> decoded =
+        std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
+    if (key == "target_temperature_c") {
+      status.target = decoded;
+    } else if (key == "indoor_temperature_c") {
+      status.indoor = decoded;
+    } else {
+      status.outdoor = decoded;
+    }
+    return result;
+  }
+  if (key == "last_updated" && type == 't') {
+    uint64_t value = 0;
+    result = sd_bus_message_read(message, "t", &value);
+    status.last_updated = value == 0 ? std::nullopt : std::optional<uint64_t>(value);
+    return result;
+  }
+  return sd_bus_message_skip(message, contents);
+}
+
+int read_status(sd_bus_message* message, madoka::Status& status) {
+  int result = sd_bus_message_enter_container(message, 'a', "{sv}");
+  if (result < 0) {
+    return result;
+  }
+  while ((result = sd_bus_message_enter_container(message, 'e', "sv")) > 0) {
+    const char* key = nullptr;
+    if ((result = sd_bus_message_read(message, "s", &key)) < 0 ||
+        (result = sd_bus_message_enter_container(message, 'v', nullptr)) < 0 ||
+        (result = read_status_value(message, key ? key : "", status)) < 0 ||
+        (result = sd_bus_message_exit_container(message)) < 0 ||
+        (result = sd_bus_message_exit_container(message)) < 0) {
+      return result;
     }
   }
-  if (a.size() == 1 && a[0] == "--version") {
+  if (result < 0) {
+    return result;
+  }
+  return sd_bus_message_exit_container(message);
+}
+
+int read_scan_value(sd_bus_message* message, const std::string& key, ScanResult& device) {
+  char type = 0;
+  const char* contents = nullptr;
+  int result = sd_bus_message_peek_type(message, &type, &contents);
+  if (result < 0) {
+    return result;
+  }
+  if ((key == "address" || key == "name") && type == 's') {
+    const char* value = nullptr;
+    result = sd_bus_message_read(message, "s", &value);
+    if (result >= 0) {
+      if (key == "address") {
+        device.address = value ? std::optional<std::string>(value) : std::nullopt;
+      } else {
+        device.name = value ? std::optional<std::string>(value) : std::nullopt;
+      }
+    }
+    return result;
+  }
+  if (key == "rssi" && type == 'n') {
+    int16_t value = 0;
+    result = sd_bus_message_read(message, "n", &value);
+    device.rssi = value;
+    return result;
+  }
+  return sd_bus_message_skip(message, contents);
+}
+
+int read_scan_results(sd_bus_message* message, std::vector<ScanResult>& devices) {
+  int result = sd_bus_message_enter_container(message, 'a', "a{sv}");
+  if (result < 0) {
+    return result;
+  }
+  while ((result = sd_bus_message_enter_container(message, 'a', "{sv}")) > 0) {
+    ScanResult device;
+    while ((result = sd_bus_message_enter_container(message, 'e', "sv")) > 0) {
+      const char* key = nullptr;
+      if ((result = sd_bus_message_read(message, "s", &key)) < 0 ||
+          (result = sd_bus_message_enter_container(message, 'v', nullptr)) < 0 ||
+          (result = read_scan_value(message, key ? key : "", device)) < 0 ||
+          (result = sd_bus_message_exit_container(message)) < 0 ||
+          (result = sd_bus_message_exit_container(message)) < 0) {
+        return result;
+      }
+    }
+    if (result < 0 || (result = sd_bus_message_exit_container(message)) < 0) {
+      return result;
+    }
+    devices.push_back(std::move(device));
+  }
+  if (result < 0) {
+    return result;
+  }
+  return sd_bus_message_exit_container(message);
+}
+
+void print_status(const madoka::Status& status) {
+  if (json_output) {
+    std::cout << madoka::status_json(status) << '\n';
+    return;
+  }
+  std::cout << "Paired: " << (status.paired ? "yes" : "no") << '\n'
+            << "Address: " << status.address.value_or("-") << '\n'
+            << "Name: " << status.name.value_or("-") << '\n'
+            << "Connection: " << status.connection << '\n'
+            << "Power: " << (status.power ? (*status.power ? "on" : "off") : "-") << '\n'
+            << "Mode: " << (status.mode ? madoka::mode_name(*status.mode) : "-") << '\n'
+            << "Target: ";
+  if (status.target) {
+    std::cout << *status.target << " C";
+  } else {
+    std::cout << '-';
+  }
+  std::cout << '\n';
+  if (status.last_error) {
+    std::cout << "Error: " << *status.last_error << '\n';
+  }
+}
+
+void print_scan_results(const std::vector<ScanResult>& devices) {
+  if (json_output) {
+    std::cout << "{\"ok\":true,\"devices\":[";
+    for (size_t index = 0; index < devices.size(); ++index) {
+      if (index != 0) {
+        std::cout << ',';
+      }
+      const auto& device = devices[index];
+      std::cout << "{\"address\":";
+      if (device.address) {
+        std::cout << '"' << json_escape(*device.address) << '"';
+      } else {
+        std::cout << "null";
+      }
+      std::cout << ",\"name\":";
+      if (device.name) {
+        std::cout << '"' << json_escape(*device.name) << '"';
+      } else {
+        std::cout << "null";
+      }
+      std::cout << ",\"rssi\":";
+      if (device.rssi) {
+        std::cout << *device.rssi;
+      } else {
+        std::cout << "null";
+      }
+      std::cout << '}';
+    }
+    std::cout << "]}\n";
+    return;
+  }
+  if (devices.empty()) {
+    std::cout << "No Madoka devices found\n";
+    return;
+  }
+  for (const auto& device : devices) {
+    std::cout << device.address.value_or("-") << "  " << device.name.value_or("Madoka");
+    if (device.rssi) {
+      std::cout << "  " << *device.rssi << " dBm";
+    }
+    std::cout << '\n';
+  }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::vector<std::string> arguments(argv + 1, argv + argc);
+  for (auto iterator = arguments.begin(); iterator != arguments.end();) {
+    if (*iterator == "--json") {
+      json_output = true;
+      iterator = arguments.erase(iterator);
+    } else {
+      ++iterator;
+    }
+  }
+  if (arguments.size() == 1 && arguments[0] == "--version") {
     std::cout << "madokactl 0.1.0\n";
     return 0;
   }
-  if (a.empty() || a[0] == "--help") {
+  if (arguments.empty() || arguments[0] == "--help") {
     usage();
-    return a.empty() ? 2 : 0;
+    return arguments.empty() ? 2 : 0;
   }
-  std::string method, sig;
-  int b = 0;
-  uint32_t u = 10;
-  double d = 0;
-  const char* s = nullptr;
-  bool confirm = false;
-  if (a[0] == "scan") {
+
+  std::string method;
+  std::string signature;
+  int boolean_value = 0;
+  uint32_t unsigned_value = 10;
+  double double_value = 0;
+  const char* string_value = nullptr;
+  bool returns_status = false;
+  bool returns_scan = false;
+
+  if (arguments[0] == "scan") {
     method = "Scan";
-    sig = "u";
-    if (a.size() == 3 && a[1] == "--timeout") {
-      char* e = nullptr;
-      auto x = strtoul(a[2].c_str(), &e, 10);
-      if (!e || *e || x < 1 || x > 300) {
+    signature = "u";
+    returns_scan = true;
+    if (arguments.size() == 3 && arguments[1] == "--timeout") {
+      char* end = nullptr;
+      const unsigned long timeout = std::strtoul(arguments[2].c_str(), &end, 10);
+      if (!end || *end || timeout < 1 || timeout > 300) {
         return fail(2, "invalid_arguments", "timeout must be 1..300 seconds");
       }
-      u = x;
-    } else if (a.size() != 1) {
+      unsigned_value = static_cast<uint32_t>(timeout);
+    } else if (arguments.size() != 1) {
       return fail(2, "invalid_arguments", "invalid scan arguments");
     }
-  } else if (a[0] == "status") {
+  } else if (arguments[0] == "status") {
     method = "GetStatus";
-    sig = "b";
-    b = a.size() == 2 && a[1] == "--refresh";
-    if (a.size() > 2 || (a.size() == 2 && !b)) {
+    signature = "b";
+    returns_status = true;
+    boolean_value = arguments.size() == 2 && arguments[1] == "--refresh";
+    if (arguments.size() > 2 || (arguments.size() == 2 && !boolean_value)) {
       return fail(2, "invalid_arguments", "invalid status arguments");
     }
-  } else if (a[0] == "pair") {
-    if (a.size() < 2 || a.size() > 3 || (a.size() == 3 && a[2] != "--yes")) {
+  } else if (arguments[0] == "pair") {
+    if (arguments.size() < 2 || arguments.size() > 3 ||
+        (arguments.size() == 3 && arguments[2] != "--yes")) {
       return fail(2, "invalid_arguments", "pair requires ADDRESS [--yes]");
     }
-    confirm = a.size() == 3;
-    if (!confirm) {
-      std::cout << "Pair with " << a[1] << "? Confirm the code on the Madoka too [y/N] ";
-      std::string x;
-      std::getline(std::cin, x);
-      if (x != "y" && x != "Y" && x != "yes") {
+    if (arguments.size() != 3) {
+      std::cout << "Pair with " << arguments[1] << "? Confirm the code on the Madoka too [y/N] ";
+      std::string confirmation;
+      std::getline(std::cin, confirmation);
+      if (confirmation != "y" && confirmation != "Y" && confirmation != "yes") {
         return fail(2, "cancelled", "pairing cancelled");
       }
     }
     method = "Pair";
-    sig = "s";
-    s = a[1].c_str();
-  } else if (a[0] == "unpair") {
-    if (a.size() != 1) {
+    signature = "s";
+    string_value = arguments[1].c_str();
+  } else if (arguments[0] == "unpair") {
+    if (arguments.size() != 1) {
       return fail(2, "invalid_arguments", "unpair takes no arguments");
     }
     method = "Unpair";
-  } else if (a[0] == "power") {
-    if (a.size() != 2 || (a[1] != "on" && a[1] != "off")) {
+  } else if (arguments[0] == "power") {
+    if (arguments.size() != 2 || (arguments[1] != "on" && arguments[1] != "off")) {
       return fail(2, "invalid_arguments", "power must be on or off");
     }
     method = "SetPower";
-    sig = "b";
-    b = a[1] == "on";
-  } else if (a[0] == "temperature") {
-    if (a.size() != 2) {
+    signature = "b";
+    boolean_value = arguments[1] == "on";
+    returns_status = true;
+  } else if (arguments[0] == "temperature") {
+    if (arguments.size() != 2) {
       return fail(2, "invalid_arguments", "temperature requires CELSIUS");
     }
-    char* e = nullptr;
-    d = strtod(a[1].c_str(), &e);
-    if (!e || *e || !std::isfinite(d)) {
+    char* end = nullptr;
+    double_value = std::strtod(arguments[1].c_str(), &end);
+    if (!end || *end || !std::isfinite(double_value)) {
       return fail(2, "invalid_arguments", "temperature must be finite");
     }
     method = "SetTargetTemperature";
-    sig = "d";
-  } else if (a[0] == "mode") {
-    if (a.size() != 2 || !madoka::parse_mode(a[1].c_str())) {
+    signature = "d";
+    returns_status = true;
+  } else if (arguments[0] == "mode") {
+    if (arguments.size() != 2 || !madoka::parse_mode(arguments[1].c_str())) {
       return fail(2, "invalid_arguments", "invalid operation mode");
     }
     method = "SetOperationMode";
-    sig = "s";
-    s = a[1].c_str();
+    signature = "s";
+    string_value = arguments[1].c_str();
+    returns_status = true;
   } else {
     return fail(2, "invalid_arguments", "unknown command");
   }
+
   sd_bus* bus = nullptr;
-  sd_bus_error err = SD_BUS_ERROR_NULL;
+  sd_bus_error error = SD_BUS_ERROR_NULL;
   sd_bus_message* reply = nullptr;
-  int r = sd_bus_default_system(&bus);
-  if (r >= 0) {
-    if (sig == "u") {
-      r = sd_bus_call_method(bus, "org.madoka.Bridge1", "/org/madoka/Bridge1", "org.madoka.Bridge1",
-                             method.c_str(), &err, &reply, "u", u);
-    } else if (sig == "b") {
-      r = sd_bus_call_method(bus, "org.madoka.Bridge1", "/org/madoka/Bridge1", "org.madoka.Bridge1",
-                             method.c_str(), &err, &reply, "b", b);
-    } else if (sig == "d") {
-      r = sd_bus_call_method(bus, "org.madoka.Bridge1", "/org/madoka/Bridge1", "org.madoka.Bridge1",
-                             method.c_str(), &err, &reply, "d", d);
-    } else if (sig == "s") {
-      r = sd_bus_call_method(bus, "org.madoka.Bridge1", "/org/madoka/Bridge1", "org.madoka.Bridge1",
-                             method.c_str(), &err, &reply, "s", s);
+  int result = sd_bus_default_system(&bus);
+  if (result >= 0) {
+    if (signature == "u") {
+      result = sd_bus_call_method(bus, kBusName, kObjectPath, kInterface, method.c_str(), &error,
+                                  &reply, "u", unsigned_value);
+    } else if (signature == "b") {
+      result = sd_bus_call_method(bus, kBusName, kObjectPath, kInterface, method.c_str(), &error,
+                                  &reply, "b", boolean_value);
+    } else if (signature == "d") {
+      result = sd_bus_call_method(bus, kBusName, kObjectPath, kInterface, method.c_str(), &error,
+                                  &reply, "d", double_value);
+    } else if (signature == "s") {
+      result = sd_bus_call_method(bus, kBusName, kObjectPath, kInterface, method.c_str(), &error,
+                                  &reply, "s", string_value);
     } else {
-      r = sd_bus_call_method(bus, "org.madoka.Bridge1", "/org/madoka/Bridge1", "org.madoka.Bridge1",
-                             method.c_str(), &err, &reply, "");
+      result = sd_bus_call_method(bus, kBusName, kObjectPath, kInterface, method.c_str(), &error,
+                                  &reply, "");
     }
   }
-  if (r < 0) {
-    int code = err.name ? map_error(err) : 4;
-    std::string msg = err.message ? err.message : strerror(-r);
-    sd_bus_error_free(&err);
+  if (result < 0) {
+    const int exit_code = error.name ? map_error(error) : 4;
+    const std::string message = error.message ? error.message : std::strerror(-result);
+    sd_bus_error_free(&error);
     sd_bus_message_unref(reply);
     sd_bus_unref(bus);
-    return fail(code,
-                code == 6   ? "permission_denied"
-                : code == 3 ? "not_paired"
-                : code == 4 ? "unavailable"
-                            : "device_rejected",
-                msg);
+    return fail(exit_code,
+                exit_code == 6   ? "permission_denied"
+                : exit_code == 3 ? "not_paired"
+                : exit_code == 4 ? "unavailable"
+                                 : "device_rejected",
+                message);
   }
-  if (json) {
+
+  if (returns_status) {
+    madoka::Status status;
+    result = read_status(reply, status);
+    if (result >= 0) {
+      print_status(status);
+    }
+  } else if (returns_scan) {
+    std::vector<ScanResult> devices;
+    result = read_scan_results(reply, devices);
+    if (result >= 0) {
+      print_scan_results(devices);
+    }
+  } else if (json_output) {
     std::cout << "{\"ok\":true}\n";
   } else {
     std::cout << "OK\n";
   }
+
+  sd_bus_error_free(&error);
   sd_bus_message_unref(reply);
   sd_bus_unref(bus);
+  if (result < 0) {
+    return fail(5, "invalid_response", std::strerror(-result));
+  }
   return 0;
 }
