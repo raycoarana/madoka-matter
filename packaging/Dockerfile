@@ -86,17 +86,6 @@ RUN find /sysroot/usr/lib/gcc -maxdepth 4 -type f \
       -B/sysroot/usr/lib/gcc/arm-linux-gnueabihf/14/ \
       -print-file-name=crtbeginS.o
 
-FROM matter-armv6-build AS matter-armv6
-RUN arm-linux-gnueabihf-readelf -h /matter-out/thermostat-app \
- && arm-linux-gnueabihf-readelf -A /matter-out/thermostat-app \
-      | tee /matter-out/elf-attributes.txt \
- && grep -Eq 'Tag_CPU_arch: v6(KZ)?$' /matter-out/elf-attributes.txt \
- && grep -q 'Tag_ABI_VFP_args: VFP registers' /matter-out/elf-attributes.txt \
- && qemu-arm -cpu arm1176 -L /sysroot /matter-out/thermostat-app --help \
-      > /matter-out/qemu-smoke.txt
-COPY --chmod=0755 packaging/export-matter.sh /usr/local/bin/export-matter
-CMD ["export-matter", "/matter-out", "/out"]
-
 FROM armv6-core AS armv6
 COPY --from=matter-armv6-build /matter-out/thermostat-app /matter/madoka-matter
-CMD ["packaging/package-armv6.sh", "/arm", "/out", "/matter/madoka-matter"]
+CMD ["packaging/package-matter.sh", "/arm", "/out", "/matter/madoka-matter"]

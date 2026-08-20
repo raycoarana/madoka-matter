@@ -25,24 +25,41 @@ constexpr EndpointId kThermostatEndpoint = 1;
 std::unique_ptr<madoka::matter::MatterBridge> gBridge;
 std::atomic_bool gApplyingBridgeState{false};
 
+template <typename Setter>
+void set_bridge_attribute(const char* name, Setter&& setter) {
+  const auto status = setter();
+  if (status != Protocols::InteractionModel::Status::Success) {
+    ChipLogError(Zcl, "Failed to update Matter %s attribute: %u", name,
+                 static_cast<unsigned>(status));
+  }
+}
+
 void apply_bridge_state(intptr_t context) {
   std::unique_ptr<madoka::matter::ThermostatState> state(
       reinterpret_cast<madoka::matter::ThermostatState*>(context));
   gApplyingBridgeState = true;
   if (state->indoor_centi_celsius) {
-    Thermostat::Attributes::LocalTemperature::Set(kThermostatEndpoint,
-                                                  *state->indoor_centi_celsius);
+    set_bridge_attribute("local temperature", [&] {
+      return Thermostat::Attributes::LocalTemperature::Set(kThermostatEndpoint,
+                                                           *state->indoor_centi_celsius);
+    });
   }
   if (state->target_centi_celsius) {
-    Thermostat::Attributes::OccupiedCoolingSetpoint::Set(kThermostatEndpoint,
-                                                         *state->target_centi_celsius);
-    Thermostat::Attributes::OccupiedHeatingSetpoint::Set(kThermostatEndpoint,
-                                                         *state->target_centi_celsius);
+    set_bridge_attribute("occupied cooling setpoint", [&] {
+      return Thermostat::Attributes::OccupiedCoolingSetpoint::Set(kThermostatEndpoint,
+                                                                  *state->target_centi_celsius);
+    });
+    set_bridge_attribute("occupied heating setpoint", [&] {
+      return Thermostat::Attributes::OccupiedHeatingSetpoint::Set(kThermostatEndpoint,
+                                                                  *state->target_centi_celsius);
+    });
   }
   if (state->mode) {
-    Thermostat::Attributes::SystemMode::Set(
-        kThermostatEndpoint,
-        static_cast<Thermostat::SystemModeEnum>(static_cast<uint8_t>(*state->mode)));
+    set_bridge_attribute("system mode", [&] {
+      return Thermostat::Attributes::SystemMode::Set(
+          kThermostatEndpoint,
+          static_cast<Thermostat::SystemModeEnum>(static_cast<uint8_t>(*state->mode)));
+    });
   }
   gApplyingBridgeState = false;
 }
@@ -104,4 +121,7 @@ void MatterPostAttributeChangeCallback(const ConcreteAttributePath& path, uint8_
 
 void emberAfThermostatClusterInitCallback(EndpointId endpoint) {
   Thermostat::SetDefaultDelegate(endpoint, &Thermostat::ThermostatDelegate::GetInstance());
+  set_bridge_attribute("minimum setpoint deadband", [&] {
+    return Thermostat::Attributes::MinSetpointDeadBand::Set(endpoint, 0);
+  });
 }

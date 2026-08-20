@@ -31,6 +31,14 @@ std::optional<int16_t> to_centi_celsius(double celsius) {
   return static_cast<int16_t>(scaled);
 }
 
+int16_t normalize_madoka_setpoint(int16_t centi_celsius) {
+  constexpr int16_t kCentiPerDegree = 100;
+  const int32_t value = centi_celsius;
+  const int32_t rounded = value >= 0 ? (value + kCentiPerDegree / 2) / kCentiPerDegree
+                                     : (value - kCentiPerDegree / 2) / kCentiPerDegree;
+  return static_cast<int16_t>(rounded * kCentiPerDegree);
+}
+
 std::optional<SystemMode> to_matter_mode(const std::string& mode) {
   if (mode == "auto") {
     return SystemMode::Auto;
@@ -100,7 +108,7 @@ void MatterBridge::set_power(bool enabled) {
 
 void MatterBridge::set_target_temperature(int16_t centi_celsius) {
   Command command{CommandType::Temperature};
-  command.temperature = centi_celsius;
+  command.temperature = normalize_madoka_setpoint(centi_celsius);
   enqueue(command);
 }
 

@@ -34,6 +34,7 @@ struct ThermostatState {
 };
 
 std::optional<int16_t> to_centi_celsius(double celsius);
+int16_t normalize_madoka_setpoint(int16_t centi_celsius);
 std::optional<SystemMode> to_matter_mode(const std::string& mode);
 std::optional<std::string> to_madoka_mode(SystemMode mode);
 
