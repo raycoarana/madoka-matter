@@ -400,6 +400,7 @@ static const sd_bus_vtable vtable[] = {
                   SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("SetOperationMode", "s", "a{sv}", set_mode, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_SIGNAL("StatusChanged", "a{sv}", 0),
+    SD_BUS_SIGNAL("PairingCode", "su", 0),
     SD_BUS_VTABLE_END};
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "--version") {

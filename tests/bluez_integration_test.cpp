@@ -77,6 +77,9 @@ class FakeBluez {
   bool paired() const {
     return paired_;
   }
+  uint32_t pairing_code() const {
+    return pairing_code_;
+  }
   bool removed() const {
     return removed_;
   }
@@ -338,6 +341,17 @@ class FakeBluez {
     return sd_bus_reply_method_return(call, "");
   }
 
+  static int pairing_code_signal(sd_bus_message* message, void* userdata, sd_bus_error*) {
+    auto* self = static_cast<FakeBluez*>(userdata);
+    const char* address = nullptr;
+    uint32_t passkey = 0;
+    if (sd_bus_message_read(message, "su", &address, &passkey) >= 0 && address &&
+        std::strcmp(address, "AA:BB:CC:DD:EE:FF") == 0) {
+      self->pairing_code_ = passkey;
+    }
+    return 0;
+  }
+
   static int get_property(sd_bus_message* call, void* userdata, sd_bus_error* error) {
     auto* self = static_cast<FakeBluez*>(userdata);
     const char* interface = nullptr;
@@ -536,6 +550,11 @@ class FakeBluez {
     check(sd_bus_add_filter(bus_, &object_manager_slot, object_manager_filter, this),
           "add fake BlueZ object manager filter");
     slots_.push_back(object_manager_slot);
+    sd_bus_slot* pairing_code_slot = nullptr;
+    check(sd_bus_match_signal(bus_, &pairing_code_slot, nullptr, "/org/madoka/Bridge1",
+                              "org.madoka.Bridge1", "PairingCode", pairing_code_signal, this),
+          "subscribe to fake pairing code");
+    slots_.push_back(pairing_code_slot);
     add_slot(kAdapterPath, "org.bluez.Adapter1", adapter);
     add_slot(kDevicePath, "org.bluez.Device1", device);
     add_slot(kNotifyPath, "org.bluez.GattCharacteristic1", characteristic);
@@ -556,6 +575,7 @@ class FakeBluez {
   std::atomic_bool suppress_response_{false};
   std::atomic_bool reject_pairing_{false};
   std::atomic_bool power_{false};
+  std::atomic_uint32_t pairing_code_{0};
   std::atomic_int transactions_{0};
   std::string agent_owner_;
   std::string agent_path_;
@@ -589,6 +609,7 @@ int main() {
   std::cerr << "integration: pair\n";
   transport.pair("AA:BB:CC:DD:EE:FF");
   assert(fake.paired());
+  assert(fake.pairing_code() == 123456);
   assert(fake.wrong_device_rejected());
   assert(!fake.agent_registered());
 

@@ -25,6 +25,15 @@ struct ScanResult {
   std::optional<int16_t> rssi;
 };
 
+struct PairCall {
+  std::string address;
+  std::string error_name;
+  std::string error_message;
+  uint32_t passkey = 0;
+  bool code_received = false;
+  bool complete = false;
+};
+
 int skip_current(sd_bus_message* message, char type, const char* contents) {
   std::string signature;
   if (type == 'a') {
@@ -90,8 +99,7 @@ void usage() {
                "       madokactl [--json] mode fan|dry|auto|cool|heat|ventilation\n";
 }
 
-int map_error(const sd_bus_error& error) {
-  const std::string name = error.name ? error.name : "";
+int map_error_name(const std::string& name) {
   if (name.find("PermissionDenied") != std::string::npos || name == SD_BUS_ERROR_ACCESS_DENIED) {
     return 6;
   }
@@ -103,6 +111,41 @@ int map_error(const sd_bus_error& error) {
     return 4;
   }
   return 5;
+}
+
+int map_error(const sd_bus_error& error) {
+  return map_error_name(error.name ? error.name : "");
+}
+
+int pairing_code(sd_bus_message* message, void* userdata, sd_bus_error*) {
+  auto* call = static_cast<PairCall*>(userdata);
+  const char* address = nullptr;
+  uint32_t passkey = 0;
+  const int result = sd_bus_message_read(message, "su", &address, &passkey);
+  if (result < 0 || !address || call->address != address) {
+    return 0;
+  }
+  call->passkey = passkey;
+  call->code_received = true;
+  std::ostringstream code;
+  code << std::setw(6) << std::setfill('0') << passkey;
+  if (json_output) {
+    std::cerr << "Expected Madoka pairing code for " << address << ": " << code.str() << '\n';
+  } else {
+    std::cout << "Expected Madoka pairing code: " << code.str() << '\n'
+              << "Confirm that this exact code appears on the Madoka display.\n";
+  }
+  return 0;
+}
+
+int pairing_complete(sd_bus_message* message, void* userdata, sd_bus_error*) {
+  auto* call = static_cast<PairCall*>(userdata);
+  if (const sd_bus_error* error = sd_bus_message_get_error(message)) {
+    call->error_name = error->name ? error->name : "";
+    call->error_message = error->message ? error->message : "pairing failed";
+  }
+  call->complete = true;
+  return 0;
 }
 
 int read_status_value(sd_bus_message* message, const std::string& key, madoka::Status& status) {
@@ -428,6 +471,53 @@ int main(int argc, char** argv) {
       timeout_usec = 70ULL * 1000 * 1000;
     }
     result = sd_bus_set_method_call_timeout(bus, timeout_usec);
+  }
+  if (result >= 0 && method == "Pair") {
+    PairCall pair_call;
+    pair_call.address = string_value;
+    sd_bus_slot* signal_slot = nullptr;
+    sd_bus_slot* call_slot = nullptr;
+    result = sd_bus_match_signal(bus, &signal_slot, nullptr, kObjectPath, kInterface, "PairingCode",
+                                 pairing_code, &pair_call);
+    if (result >= 0) {
+      result =
+          sd_bus_call_method_async(bus, &call_slot, kBusName, kObjectPath, kInterface,
+                                   method.c_str(), pairing_complete, &pair_call, "s", string_value);
+    }
+    while (result >= 0 && !pair_call.complete) {
+      while ((result = sd_bus_process(bus, nullptr)) > 0) {
+      }
+      if (result >= 0 && !pair_call.complete) {
+        result = sd_bus_wait(bus, 1000000);
+      }
+    }
+    sd_bus_slot_unref(call_slot);
+    sd_bus_slot_unref(signal_slot);
+    sd_bus_unref(bus);
+    if (result < 0 || !pair_call.error_name.empty()) {
+      const int exit_code = pair_call.error_name.empty() ? 4 : map_error_name(pair_call.error_name);
+      return fail(
+          exit_code,
+          exit_code == 6   ? "permission_denied"
+          : exit_code == 3 ? "not_paired"
+          : exit_code == 4 ? "unavailable"
+                           : "device_rejected",
+          pair_call.error_message.empty() ? std::strerror(-result) : pair_call.error_message);
+    }
+    if (json_output) {
+      std::cout << "{\"ok\":true,\"pairing_code\":";
+      if (pair_call.code_received) {
+        std::cout << '"' << std::setw(6) << std::setfill('0') << pair_call.passkey << '"';
+      } else {
+        std::cout << "null";
+      }
+      std::cout << "}\n";
+    } else if (!pair_call.code_received) {
+      std::cout << "Already paired\n";
+    } else {
+      std::cout << "Pairing complete\n";
+    }
+    return 0;
   }
   if (result >= 0) {
     if (signature == "u") {

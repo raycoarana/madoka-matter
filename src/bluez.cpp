@@ -333,6 +333,15 @@ int BluezTransport::agent_authorize(sd_bus_message* message, void* userdata, sd_
   } else if (member && std::strcmp(member, "RequestConfirmation") == 0) {
     uint32_t passkey = 0;
     sd_bus_message_read(message, "ou", &device, &passkey);
+    if (device && self->pairing_path_ == device) {
+      const int signal_result =
+          sd_bus_emit_signal(self->agent_bus_, "/org/madoka/Bridge1", "org.madoka.Bridge1",
+                             "PairingCode", "su", self->selected_address_.c_str(), passkey);
+      if (signal_result < 0) {
+        return sd_bus_error_set_const(error, "org.bluez.Error.Failed",
+                                      "could not publish pairing code");
+      }
+    }
   } else {
     sd_bus_message_read(message, "o", &device);
   }
