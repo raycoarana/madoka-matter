@@ -1,0 +1,25 @@
+[Unit]
+Description=Daikin Madoka BLE bridge
+After=bluetooth.service dbus.service
+Wants=bluetooth.service
+
+[Service]
+Type=dbus
+BusName=org.madoka.Bridge1
+ExecStart=/usr/bin/madoka-bridge
+User=madoka-bridge
+Group=madoka-bridge
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/madoka-bridge
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target
