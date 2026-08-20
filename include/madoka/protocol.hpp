@@ -32,7 +32,7 @@ class Reassembler {
   std::map<uint8_t, std::vector<uint8_t>> chunks_;
 };
 
-// Bluetooth GATT Profile 16-bit SFLOAT (12-bit mantissa, 4-bit base-10 exponent).
+// Madoka GFLOAT is a signed big-endian 16-bit fixed-point value scaled by 128.
 double decode_gfloat(uint16_t raw);
 uint16_t encode_gfloat(double value);
 

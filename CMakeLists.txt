@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(GNUInstallDirs)
 
-add_library(madoka-core src/protocol.cpp src/state.cpp)
+add_library(madoka-core src/controller.cpp src/protocol.cpp src/state.cpp)
 target_include_directories(madoka-core PUBLIC include)
 target_compile_options(madoka-core PRIVATE -Wall -Wextra -Wpedantic)
 

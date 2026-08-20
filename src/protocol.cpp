@@ -73,28 +73,19 @@ std::optional<std::vector<uint8_t>> Reassembler::push(const std::vector<uint8_t>
 }
 
 double decode_gfloat(uint16_t raw) {
-  int mantissa = raw & 0x0fff;
-  if (mantissa & 0x0800) {
-    mantissa -= 0x1000;
-  }
-  int exponent = (raw >> 12) & 0xf;
-  if (exponent & 0x8) {
-    exponent -= 0x10;
-  }
-  return mantissa * std::pow(10.0, exponent);
+  return static_cast<int16_t>(raw) / 128.0;
 }
 uint16_t encode_gfloat(double value) {
   if (!std::isfinite(value)) {
     throw ProtocolError("temperature is not finite");
   }
-  for (int exponent = -8; exponent <= 7; ++exponent) {
-    const double scaled = value / std::pow(10.0, exponent);
-    const long mantissa = std::lround(scaled);
-    if (mantissa >= -2048 && mantissa <= 2047 && std::fabs(scaled - mantissa) < 1e-6) {
-      return static_cast<uint16_t>(((exponent & 0xf) << 12) | (mantissa & 0xfff));
-    }
+  const double scaled = value * 128.0;
+  const long encoded = std::lround(scaled);
+  if (encoded < std::numeric_limits<int16_t>::min() ||
+      encoded > std::numeric_limits<int16_t>::max() || std::fabs(scaled - encoded) > 1e-6) {
+    throw ProtocolError("temperature cannot be represented as GFLOAT");
   }
-  throw ProtocolError("temperature cannot be represented as GFLOAT");
+  return static_cast<uint16_t>(static_cast<int16_t>(encoded));
 }
 const char* mode_name(Mode m) {
   static const char* names[] = {"fan", "dry", "auto", "cool", "heat", "ventilation"};
