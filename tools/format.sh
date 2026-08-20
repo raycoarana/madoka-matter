@@ -2,7 +2,7 @@
 set -eu
 
 mode=${1:-format}
-files=$(find include src tests -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
+files=$(find include matter src tests -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
 
 case "$mode" in
   format)

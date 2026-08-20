@@ -1,3 +1,4 @@
+#include <pwd.h>
 #include <systemd/sd-bus.h>
 #include <unistd.h>
 
@@ -164,7 +165,9 @@ static int authorize(sd_bus_message* m, sd_bus_error* e) {
     r = sd_bus_creds_get_euid(creds, &uid);
   }
   sd_bus_creds_unref(creds);
-  if (r < 0 || uid != 0) {
+  const passwd* matter_user = getpwnam("madoka-matter");
+  const bool matter_service = matter_user && uid == matter_user->pw_uid;
+  if (r < 0 || (uid != 0 && !matter_service)) {
     return sd_bus_error_set_const(e, "org.madoka.Bridge1.PermissionDenied",
                                   "root privileges required");
   }

@@ -3,4 +3,11 @@ set -e
 if ! getent group madoka-bridge >/dev/null; then addgroup --system madoka-bridge; fi
 if ! getent passwd madoka-bridge >/dev/null; then adduser --system --ingroup madoka-bridge --home /var/lib/madoka-bridge --no-create-home --disabled-login madoka-bridge; fi
 install -d -o madoka-bridge -g madoka-bridge -m 0750 /var/lib/madoka-bridge
-if command -v systemctl >/dev/null; then systemctl daemon-reload || true; systemctl enable --now madoka-bridge.service || true; fi
+if ! getent group madoka-matter >/dev/null; then addgroup --system madoka-matter; fi
+if ! getent passwd madoka-matter >/dev/null; then adduser --system --ingroup madoka-matter --home /var/lib/madoka-matter --no-create-home --disabled-login madoka-matter; fi
+install -d -o madoka-matter -g madoka-matter -m 0750 /var/lib/madoka-matter
+if command -v systemctl >/dev/null; then
+  systemctl daemon-reload || true
+  systemctl enable madoka-bridge.service madoka-matter.service || true
+  systemctl restart madoka-bridge.service madoka-matter.service || true
+fi

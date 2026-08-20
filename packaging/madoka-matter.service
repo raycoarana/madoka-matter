@@ -1,0 +1,26 @@
+[Unit]
+Description=Matter thermostat adapter for the Daikin Madoka bridge
+After=network-online.target dbus.service madoka-bridge.service
+Wants=network-online.target
+Requires=madoka-bridge.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/madoka-bridge/madoka-matter.conf
+ExecStart=/usr/bin/madoka-matter --KVS /var/lib/madoka-matter/chip_kvs --interface-id ${MATTER_INTERFACE} --discriminator ${MATTER_DISCRIMINATOR} --passcode ${MATTER_PASSCODE}
+User=madoka-matter
+Group=madoka-matter
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=20s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/madoka-matter
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

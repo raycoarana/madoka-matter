@@ -3,6 +3,7 @@ set(CMAKE_SYSTEM_PROCESSOR arm)
 set(CMAKE_C_COMPILER arm-linux-gnueabihf-gcc)
 set(CMAKE_CXX_COMPILER arm-linux-gnueabihf-g++)
 set(CMAKE_SYSROOT /sysroot)
+set(PKG_CONFIG_EXECUTABLE /usr/bin/pkg-config CACHE FILEPATH "Host pkg-config")
 # GCC resolves the last of -mcpu/-march when their implied architectures differ.
 # Keep the explicit ARMv6 architecture last; the reverse order selects armv7-a.
 set(ARMV6_FLAGS "-mcpu=arm1176jzf-s -march=armv6 -mfpu=vfp -mfloat-abi=hard -marm")
